@@ -1,0 +1,16 @@
+# CoinsProphet production crontab (user argau13 on the GCP VM)
+# Install: crontab deploy/crontab   |   Check: crontab -l
+#
+# The collectors are NOT long-running services in docker-compose.prod.yml:
+# on an e2-micro (1 GB RAM) they run one cycle (RUN_ONCE=1) in a throwaway container,
+# then exit. flock prevents two runs of the same collector from overlapping.
+# They join the Compose network (coinsprophet_crypto_network) to reach Redis and the scraper.
+
+# Prices (CoinGecko) every 5 minutes
+*/5 * * * * /usr/bin/flock -n /tmp/price_collector.lock docker run --rm --network coinsprophet_crypto_network --memory 150m -e RUN_ONCE=1 --env-file /home/argau13/coinsprophet/.env registry.gitlab.com/argau13/coinsprophet/collectors:latest python price_collector.py >> /home/argau13/collectors.log 2>&1
+
+# News (RSS feeds) every 15 minutes
+*/15 * * * * /usr/bin/flock -n /tmp/news_collector.lock docker run --rm --network coinsprophet_crypto_network --memory 150m -e RUN_ONCE=1 --env-file /home/argau13/coinsprophet/.env registry.gitlab.com/argau13/coinsprophet/collectors:latest python news_collector.py >> /home/argau13/collectors.log 2>&1
+
+# Weekly Docker cleanup (Sunday 03:00 UTC) to keep the 30 GB disk from filling up
+0 3 * * 0 docker system prune -af >> /home/argau13/docker-cleanup.log 2>&1

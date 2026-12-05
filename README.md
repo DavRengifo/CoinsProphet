@@ -164,6 +164,61 @@ docker exec -it postgres_container psql -U your_user -d crypto_rag \
       SELECT COUNT(*) FROM embeddings_news;"
 ```
 
+## Production Deployment
+
+Production runs on a single **GCP e2-micro VM** (us-east1, Ubuntu 24.04 LTS, 1 GB RAM + 2 GB swap, 30 GB standard persistent disk) with `docker-compose.prod.yml`, behind nginx with a Let's Encrypt certificate.
+
+### How it is wired
+
+| Piece | Where it lives | Notes |
+|---|---|---|
+| Application stack | `docker-compose.prod.yml` | postgres, redis, worker, scraper, api, report_generator, frontend, nginx. Images are pulled from the GitLab registry (`registry.gitlab.com/argau13/coinsprophet/*`) |
+| Collectors | `deploy/crontab` | **Not** long-running services: cron starts `price_collector` (every 5 min) and `news_collector` (every 15 min) with `RUN_ONCE=1`, so each container runs one cycle and exits. This keeps RAM free on the e2-micro. `flock` prevents overlapping runs |
+| Secrets | `/home/argau13/coinsprophet/.env` on the VM | Never committed (see `.env.exemple`). Used by Compose (`env_file`) and by the cron jobs (`--env-file`) |
+| TLS | `/etc/letsencrypt` on the VM | Issued by certbot in standalone mode, mounted read-only into nginx |
+| Database volume | Docker volume `crypto-rag-project_postgres_data` | Declared `external: true`, so it must exist before the first `up` |
+
+Only nginx publishes ports (80/443). Postgres, Redis, the API and the scraper are reachable only on the internal Compose network `coinsprophet_crypto_network`.
+
+### Rebuilding the server from scratch
+
+```bash
+# 1. VM: e2-micro, Ubuntu 24.04 LTS x86/64, standard disk, HTTP/HTTPS allowed.
+#    Swap (2 GB) and Docker can be installed by a startup script.
+sudo usermod -aG docker $USER   # then reconnect
+
+# 2. Configuration only (no need for frontend/node_modules on the server)
+git clone --depth 1 --filter=blob:none --sparse https://github.com/DavRengifo/CoinsProphet.git ~/coinsprophet
+cd ~/coinsprophet && git sparse-checkout set nginx bdd deploy
+cp .env.exemple .env && chmod 600 .env   # then fill in the values (DEBUG=false)
+
+# 3. Database volume and TLS certificate (DNS must already point to the VM)
+docker volume create crypto-rag-project_postgres_data
+sudo apt-get install -y certbot
+sudo certbot certonly --standalone -d coinsprophet.davrengifo.dev \
+  --pre-hook "docker stop crypto_nginx || true" --post-hook "docker start crypto_nginx || true"
+
+# 4. Start the stack and the collectors
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+crontab deploy/crontab
+```
+
+The certbot hooks stop nginx for a few seconds during automatic renewals, since certbot needs port 80.
+
+### Updating
+
+```bash
+cd ~/coinsprophet && git pull
+docker compose -f docker-compose.prod.yml pull && docker compose -f docker-compose.prod.yml up -d
+```
+
+The GitLab CI `build` stage pushes new images to the registry; the `deploy` stage needs a GitLab runner tagged `gcp-vm` and the `DEPLOY_HOST` / `DEPLOY_USER` / `SSH_PRIVATE_KEY` CI variables.
+
+### Lessons learned
+
+The VM was lost in December 2026 when the GCP free-trial billing account was closed: the instance, its disk, its IP address and the database backup stored on that same disk were deleted. Everything needed to rebuild it is now in this repository (`docker-compose.prod.yml`, `deploy/crontab`, this section); only the `.env` values and the database content live outside it.
+
 ## API Reference
 
 ### `POST /ask`
