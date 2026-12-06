@@ -1,19 +1,27 @@
+import hashlib
+import json
 import os
 import re
-import time
 import socket
+import time
+from email.utils import parsedate_to_datetime
+
+import feedparser
 import redis
 import requests
-import json
-import feedparser
-
-socket.setdefaulttimeout(30)
-from email.utils import parsedate_to_datetime
-from dotenv import load_dotenv
 from bs4 import BeautifulSoup
+from dotenv import load_dotenv
 
+# feedparser has no timeout option: bound every socket instead
+socket.setdefaulttimeout(30)
 
 load_dotenv()
+
+# An article URL seen less than SEEN_TTL_SECONDS ago is not downloaded again.
+# The RSS feeds return the same articles cycle after cycle, and the worker never
+# overwrites the content of an article already in the database, so downloading
+# it again only wasted bandwidth and triggered rate limits (HTTP 429 on CoinDesk).
+SEEN_TTL_SECONDS = 24 * 3600
 
 # RSS feeds for crypto news — replaces CryptoPanic API (discontinued April 2026)
 RSS_FEEDS = [
@@ -42,6 +50,27 @@ class NewsCollector:
             decode_responses=True
         )
         self.session = requests.Session()
+
+    def is_new_url(self, url):
+        """
+        Tell whether an article URL is seen for the first time in SEEN_TTL_SECONDS.
+        Uses an atomic Redis SET NX with expiry, so the check and the marking
+        happen in a single call.
+
+        Args:
+            url : URL of the news article
+
+        Returns:
+            bool : True if the URL is new (its content must be downloaded),
+                   False if it was already seen. True as well if Redis is
+                   unreachable, so that collection keeps working.
+        """
+        key = "news:seen:" + hashlib.sha1(url.encode()).hexdigest()
+        try:
+            return bool(self.redis_client.set(key, 1, nx=True, ex=SEEN_TTL_SECONDS))
+        except redis.exceptions.RedisError as e:
+            print(f"Redis unavailable for URL deduplication: {e}")
+            return True
 
     def fetch_news(self, symbol=None):
         """
@@ -145,7 +174,13 @@ class NewsCollector:
         articles = []
         
         for article in news:
-            content = self.fetch_article_content(article["url"])
+            # Download the full text only for articles not seen recently.
+            # Known articles are still sent (content=None) so that the worker
+            # can attach their token_id once the tokens table is populated.
+            if self.is_new_url(article["url"]):
+                content = self.fetch_article_content(article["url"])
+            else:
+                content = None
             
             # Detect which symbol is mentioned in the title.
             # \b ensures whole-word match: "ADA" won't fire on "ADAM", "SOL" won't fire on "SOLUTION".

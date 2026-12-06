@@ -1,0 +1,4 @@
+# Test-only dependencies, installed on top of each service's requirements.txt
+# (see .gitlab-ci.yml and the "Tests" section of the README).
+pytest>=8
+httpx>=0.27

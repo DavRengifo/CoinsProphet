@@ -63,5 +63,8 @@ CREATE INDEX ON reports         (report_type, generated_at DESC);
 -- Used by: WHERE symbols @> ARRAY['BTC', 'ETH']
 CREATE INDEX ON reports USING gin (symbols);
 
+-- One embedding per article (see bdd/migrations/001_unique_news_embedding.sql)
+CREATE UNIQUE INDEX IF NOT EXISTS embeddings_news_news_id_key ON embeddings_news (news_id);
+
 -- Vector index for semantic similarity search
 CREATE INDEX ON embeddings_news USING hnsw (embedding vector_cosine_ops);

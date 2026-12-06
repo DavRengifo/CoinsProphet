@@ -196,17 +196,29 @@ def process_news_task(task_data):
                 article["published_at"],
             ))
             
-            # 3c. Generate and store embedding if article was inserted (not a duplicate)
-            embedding_query = """
-                INSERT INTO embeddings_news (news_id, embedding, model)
-                VALUES (%s, %s, %s)
-            """
-            result = cursor.fetchone()
-            if result:  # New article was inserted
-                news_id= result[0]
-                text_to_embed = f"{article['title']} {article.get('content', '')}"
+            # RETURNING id gives the id of the new row OR of the existing row
+            # updated by ON CONFLICT: it does NOT tell whether the article is new.
+            news_id = cursor.fetchone()[0]
+
+            # 3c. Generate and store the embedding only if this article has none yet.
+            # The collector sends the same RSS articles every 15 minutes: without
+            # this check, every cycle called OpenAI again and stored one more copy
+            # of the embedding (about 49 copies per article in one day), and the
+            # RAG chat returned the same article five times as its sources.
+            # An article whose embedding failed earlier gets a new attempt here.
+            cursor.execute(
+                "SELECT 1 FROM embeddings_news WHERE news_id = %s LIMIT 1",
+                (news_id,),
+            )
+            if cursor.fetchone() is None:
+                embedding_query = """
+                    INSERT INTO embeddings_news (news_id, embedding, model)
+                    VALUES (%s, %s, %s)
+                """
+                # "or ''" also covers content=None (the key exists but is empty)
+                text_to_embed = f"{article['title']} {article.get('content') or ''}".strip()
                 embedding = generate_embedding(text_to_embed)
-                
+
                 if embedding:
                     cursor.execute(embedding_query, (news_id, embedding, EMBEDDING_MODEL))
                     
