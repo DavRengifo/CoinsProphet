@@ -1,5 +1,4 @@
 import os
-import psycopg2
 from openai import OpenAI
 from dotenv import load_dotenv
 from db import get_postgres_connection
@@ -264,7 +263,7 @@ def get_summary(
     # If previous reports exist, instruct the LLM to compare and update
     # If not, instruct a full baseline analysis
     if previous_reports:
-        instruction = f"""
+        instruction = """
             You have access to previous daily reports above.
             Focus on what has CHANGED since the last report.
             Compare current prices and news to the previous context.

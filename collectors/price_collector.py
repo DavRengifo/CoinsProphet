@@ -165,7 +165,7 @@ def main():
         try:
             price_data = collector.fetch_price_data()
             collector.send_to_redis(price_data)
-            print(f"Cycle complete. Sleeping 5 minutes...", flush=True)
+            print("Cycle complete. Sleeping 5 minutes...", flush=True)
         
         except Exception as e:
             print(f"Cycle failed: {e}. Retrying in 5 minutes...", flush=True)

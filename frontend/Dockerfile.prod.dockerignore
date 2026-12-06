@@ -1,0 +1,8 @@
+# Build context of Dockerfile.prod only (BuildKit reads <Dockerfile>.dockerignore).
+# The production image installs its own dependencies with `npm ci`, so the local
+# node_modules (hundreds of MB) must not be uploaded to the Docker daemon.
+# Dockerfile.dev is not affected: it still copies node_modules from the host.
+node_modules
+build
+npm-debug.log*
+.env*

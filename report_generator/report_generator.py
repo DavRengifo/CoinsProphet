@@ -4,7 +4,8 @@ import schedule
 import requests
 import psycopg2
 from datetime import datetime, timezone
-import hashlib, json
+import hashlib
+import json
 import redis
 from dotenv import load_dotenv
 
@@ -131,7 +132,7 @@ def generate_daily_market_report():
             timeout=180
         )
         response.raise_for_status()
-        print(f"[REPORT] API responded OK — relabelling 'custom' → 'market'.", flush=True)
+        print("[REPORT] API responded OK — relabelling 'custom' → 'market'.", flush=True)
 
         # Relabel the fresh report: SELECT the most recent 'custom' row matching
         # ALL_SYMBOLS (within the last hour), then UPDATE by ID.
@@ -161,7 +162,7 @@ def generate_daily_market_report():
                 updated = cursor.rowcount
             else:
                 updated = 0
-                print(f"[REPORT] WARNING: no 'custom' report found for ALL_SYMBOLS in the last hour.", flush=True)
+                print("[REPORT] WARNING: no 'custom' report found for ALL_SYMBOLS in the last hour.", flush=True)
                 print(f"[REPORT] ALL_SYMBOLS sent to DB: {ALL_SYMBOLS}", flush=True)
 
             connection.commit()

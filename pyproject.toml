@@ -1,0 +1,13 @@
+# Tooling configuration shared by the Python services.
+# The services are not packages: each one is built and run from its own folder
+# (see its Dockerfile), so this file only configures the linter.
+
+[tool.ruff]
+target-version = "py312"
+extend-exclude = ["frontend", "grafana"]
+
+[tool.ruff.lint]
+# Ruff defaults: pycodestyle errors (E4, E7, E9) and Pyflakes (F).
+# They catch real mistakes (unused or undefined names, broken syntax),
+# not style preferences.
+select = ["E4", "E7", "E9", "F"]

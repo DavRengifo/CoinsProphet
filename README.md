@@ -60,6 +60,7 @@ graph LR
 | Frontend | React 18 + Recharts |
 | Monitoring | Grafana |
 | Infrastructure | Docker Compose — 10 services |
+| CI/CD | GitLab CI: ruff, pytest, per-service Docker builds with layer cache, deploy runner on the VM, smoke test |
 
 ## Project Structure
 
@@ -101,13 +102,16 @@ CoinsProphet/
 │   ├── Dockerfile.dev       # Dev image (copies node_modules from host)
 │   └── package.json
 ├── bdd/
-│   └── schema.sql           # PostgreSQL + pgvector schema
+│   ├── schema.sql           # PostgreSQL + pgvector schema (new databases)
+│   └── migrations/          # Idempotent SQL applied on every deploy
 ├── grafana/                 # Dashboard configuration
 ├── nginx/
 │   └── nginx.conf           # Reverse proxy + HTTPS (production)
 ├── docker-compose.yml       # 10 services orchestration (dev)
 ├── docker-compose.prod.yml  # Production stack (registry images + nginx)
-├── .gitlab-ci.yml           # CI/CD: build & push images, deploy to GCP VM
+├── .gitlab-ci.yml           # CI/CD: lint, tests, image builds, deploy, smoke test
+├── pyproject.toml           # Ruff (lint) configuration
+├── requirements-test.txt    # Test-only dependencies (pytest, httpx)
 └── .env.exemple             # Environment variables template
 ```
 
@@ -164,6 +168,21 @@ docker exec -it postgres_container psql -U your_user -d crypto_rag \
       SELECT COUNT(*) FROM embeddings_news;"
 ```
 
+## Tests
+
+Each Python service is tested from its own folder, with its own dependencies:
+
+```bash
+cd api        && pip install -r requirements.txt -r ../requirements-test.txt && python -m pytest
+cd worker     && pip install -r requirements.txt -r ../requirements-test.txt && python -m pytest
+cd collectors && pip install -r requirements.txt -r ../requirements-test.txt && python -m pytest
+
+ruff check .   # lint, from the repository root (configuration in pyproject.toml)
+```
+
+Postgres, Redis and OpenAI are replaced by in-memory fakes: no running service and no API key are needed.
+The worker tests include a regression test for duplicated embeddings (see `bdd/migrations/001_unique_news_embedding.sql`).
+
 ## Production Deployment
 
 Production runs on a single **GCP e2-micro VM** (us-east1, Ubuntu 24.04 LTS, 1 GB RAM + 2 GB swap, 30 GB standard persistent disk) with `docker-compose.prod.yml`, behind nginx with a Let's Encrypt certificate.
@@ -202,18 +221,47 @@ sudo certbot certonly --standalone -d coinsprophet.davrengifo.dev \
 docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d
 crontab deploy/crontab
+
+# 5. GitLab runner for the deploy job (shell executor, jobs run as argau13)
+curl -L "https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh" | sudo bash
+sudo apt-get install -y gitlab-runner
+mv ~/.bash_logout ~/.bash_logout.bak   # Ubuntu's clear_console there breaks the shell executor
+sudo gitlab-runner uninstall
+sudo gitlab-runner install --user=argau13 --working-directory=/home/argau13
+sudo gitlab-runner start
+sudo gitlab-runner register --non-interactive --url https://gitlab.com \
+  --token <glrt-token> --executor shell --description gcp-vm-runner
 ```
+
+The runner token comes from GitLab (Settings > CI/CD > Runners > New project runner) with the tag `gcp-vm`, "Run untagged jobs" unchecked and "Protected" checked, so that it only runs the deploy job of `main`.
 
 The certbot hooks stop nginx for a few seconds during automatic renewals, since certbot needs port 80.
 
-### Updating
+### CI/CD pipeline
+
+`.gitlab-ci.yml` runs on every push to `main` (push to GitHub first: the VM checkout pulls from GitHub):
+
+| Stage | Where | What |
+|---|---|---|
+| test | GitLab shared runners | `ruff check` and the pytest suites of `api`, `worker` and `collectors` (JUnit reports in the pipeline "Tests" tab) |
+| build | GitLab shared runners | One job per image, only when that image's files changed. Images are tagged with the commit SHA and `latest`; the previous `latest` is used as layer cache (`BUILDKIT_INLINE_CACHE=1`) |
+| deploy | The VM, runner tagged `gcp-vm` | `git reset` of `~/coinsprophet` to the pipeline commit, `compose pull`, SQL migrations, `compose up -d`, new collectors image, crontab from `deploy/crontab`. Recorded as the `production` environment in GitLab |
+| verify | GitLab shared runners | The public site must answer on `/api/health`, `/api/stats` and `/` within 2 minutes |
+
+A change to the README alone starts no job. "Build > Pipelines > Run pipeline" in GitLab runs every job (full rebuild and deploy), and `[skip ci]` in a commit message skips the pipeline.
+
+### Database migrations
+
+`bdd/schema.sql` only runs when the database volume is created. Later schema changes go in `bdd/migrations/NNN_description.sql`: the deploy job applies every file in order on each deploy, so each file must be idempotent (`IF NOT EXISTS`, deletes that become no-ops, and so on).
+
+### Updating by hand
+
+Without the pipeline (for example if the runner is down):
 
 ```bash
 cd ~/coinsprophet && git pull
 docker compose -f docker-compose.prod.yml pull && docker compose -f docker-compose.prod.yml up -d
 ```
-
-The GitLab CI `build` stage pushes new images to the registry; the `deploy` stage needs a GitLab runner tagged `gcp-vm` and the `DEPLOY_HOST` / `DEPLOY_USER` / `SSH_PRIVATE_KEY` CI variables.
 
 ### Lessons learned
 
@@ -308,7 +356,7 @@ reports         -- generated market reports (daily + custom), with symbols[]
 - [x] REST API (FastAPI)
 - [x] React frontend — price charts, top movers, news, chat, reports
 - [x] Daily market report generator
-- [x] CI/CD (GitLab CI — build, push, deploy)
+- [x] CI/CD (GitLab CI: lint, unit tests, per-service image builds, deploy, smoke test)
 - [x] Cloud deployment (GCP VM + nginx reverse proxy + HTTPS)
 - [ ] Sentiment analysis
 - [ ] User authentication + subscriptions (V2)
