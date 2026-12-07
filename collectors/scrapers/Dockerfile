@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1
 ENV PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=600000
@@ -7,7 +7,7 @@ WORKDIR /app
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-    wget ca-certificates && \
+    wget ca-certificates libatomic1 && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
