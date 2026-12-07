@@ -261,6 +261,7 @@ Without the pipeline (for example if the runner is down):
 ```bash
 cd ~/coinsprophet && git pull
 docker compose -f docker-compose.prod.yml pull && docker compose -f docker-compose.prod.yml up -d
+docker exec crypto_nginx nginx -s reload
 ```
 
 ### Lessons learned

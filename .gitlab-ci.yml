@@ -210,6 +210,10 @@ deploy:
           < "$migration"
       done
     - docker compose -f docker-compose.prod.yml up -d --remove-orphans
+    # nginx resolves "api" and "frontend" only when it loads its configuration:
+    # reload it so that it reaches the containers just recreated (otherwise
+    # HTTP 502 until nginx restarts). A reload drops no connection.
+    - docker exec crypto_nginx nginx -s reload
     # The collectors are started by cron with "docker run", which never pulls
     # an image already present: pull the new one explicitly.
     - docker pull --quiet "$CI_REGISTRY_IMAGE/collectors:latest"
